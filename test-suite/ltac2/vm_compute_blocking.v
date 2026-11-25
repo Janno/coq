@@ -35,6 +35,32 @@ Proof.
   reflexivity.
 Qed.
 
+(* The tactic must leave the blocking VM cast in the proof term. *)
+Ltac2 Eval
+  let proof := '(ltac2:(vm_compute_blocking; reflexivity)
+    : vm_saved_alias = __block nat (1 + 1)) in
+  let rec has_blocking_cast c :=
+    match Constr.Unsafe.kind c with
+    | Constr.Unsafe.Cast body k _ =>
+      if Constr.Cast.equal k Constr.Cast.vm_blocking then true
+      else has_blocking_cast body
+    | _ => false
+    end in
+  Control.assert_true (has_blocking_cast proof).
+
+(* Exercise both explicit syntax and kernel checking, including rejection of a
+   bad cast inserted without going through the elaborator. *)
+Definition explicit_vm_blocking_cast : vm_saved_alias = __block nat (1 + 1) :=
+  (eq_refl (__block nat (1 + 1)) <:: vm_saved_alias = __block nat (1 + 1)).
+
+Goal vm_saved_alias = __block nat 3.
+Proof.
+  let proof := Constr.Unsafe.make (Constr.Unsafe.Cast
+    '(eq_refl vm_saved_alias) Constr.Cast.vm_blocking (Control.goal ())) in
+  Std.exact_no_check proof.
+  Fail Qed.
+Abort.
+
 Definition vm_blocking_fun (_ : nat) := vm_saved_alias.
 
 Goal vm_blocking_fun 0 = vm_blocking_fun 0.

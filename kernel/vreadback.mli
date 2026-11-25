@@ -11,5 +11,6 @@ type context = {
 val readback : normalize_params:bool -> reduce_blocks:bool -> Environ.env -> context ->
   Vmvalues.values -> Constr.types -> Constr.constr
 
-(** Read back a value known to represent a type. *)
-val readback_type : Environ.env -> context -> Vmvalues.values -> Constr.types
+(** Evaluate and read back a type without forcing blocked bodies. Returns
+    [None] when VM compilation or readback cannot handle the input. *)
+val try_blocking_type : Environ.env -> context -> Constr.types -> Constr.types option

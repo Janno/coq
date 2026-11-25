@@ -11,6 +11,8 @@
 open EConstr
 open Environ
 
+val try_blocking_type : Environ.env -> Evd.evar_map -> EConstr.types -> EConstr.types option
+
 type vm_flags = {
   vm_normalize_params : bool;
   (** Whether inductive parameters are normalized when reifying *)

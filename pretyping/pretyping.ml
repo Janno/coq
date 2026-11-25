@@ -1529,10 +1529,14 @@ struct
       let sigma, tj = eval_type_pretyper self ~flags empty_valcon env sigma t in
       let tval = nf_evar sigma tj.utj_val in
       let (sigma, cj), tval = match k with
-        | Some VMcast ->
+        | Some (VMcast | VMblockingcast as cast) ->
           let sigma, cj = pretype empty_tycon env sigma c in
           let cty = nf_evar sigma cj.uj_type and tval = nf_evar sigma tval in
-          begin match Reductionops.vm_infer_conv !!env sigma cty tval with
+          let conv = match cast with
+            | VMblockingcast -> Reductionops.vm_blocking_infer_conv
+            | _ -> Reductionops.vm_infer_conv ?pb:None
+          in
+          begin match conv !!env sigma cty tval with
             | Some sigma -> (sigma, cj), tval
             | None ->
               error_actual_type ?loc !!env sigma cj tval

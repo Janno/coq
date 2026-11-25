@@ -29,6 +29,7 @@ for :n:`let @ident := fun {+ @binder} => @term__1 in @term__2`.
 .. index::
    single: ... : ... (type cast)
    single: ... <: ... (VM type cast)
+   single: ... <:: ... (blocking VM type cast)
    single: ... <<: ... (native compute type cast)
    single: ... :> ... (volatile type cast)
 
@@ -41,6 +42,7 @@ Type cast
 
 .. prodn::
    term_cast ::= @term99 <: @type
+   | @term99 <:: @type
    | @term99 <<: @type
    | @term99 :> @type
    | @term99 : @type
@@ -50,6 +52,12 @@ the type of :n:`@term99` to be :n:`@type`.
 
 :n:`@term99 <: @type` specifies that the virtual machine will be used
 to type check that :n:`@term99` has type :n:`@type` (see :tacn:`vm_compute`).
+
+:n:`@term99 <:: @type` requests VM evaluation and readback without forcing
+blocked bodies, followed by kernel conversion. The kernel also checks that
+readback preserves the input types and falls back to ordinary conversion if
+it cannot use the readback results. The ``vm_compute_blocking`` tactic uses
+this cast when reducing the conclusion.
 
 :n:`@term99 <<: @type` specifies that compilation to OCaml will be used
 to type check that :n:`@term99` has type :n:`@type` (see :tacn:`native_compute`).

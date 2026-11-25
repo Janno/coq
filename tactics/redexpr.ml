@@ -361,7 +361,7 @@ let reduction_of_red_expr_val = function
            user_err
              (str "Unknown user-defined reduction \"" ++ str s ++ str "\"."))
   | CbvVm o -> (contextualize cbv_vm o, VMcast)
-  | CbvVmBlocking o -> (contextualize cbv_vm_blocking o, VMcast)
+  | CbvVmBlocking o -> (contextualize cbv_vm_blocking o, VMblockingcast)
   | CbvNative o -> (contextualize cbv_native o, NATIVEcast)
   | UserRed usr -> eval_user_red_expr usr
 

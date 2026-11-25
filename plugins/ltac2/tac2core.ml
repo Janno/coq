@@ -789,6 +789,7 @@ let () =
 
 let () = define "constr_cast_default" (ret valexpr) (of_cast DEFAULTcast)
 let () = define "constr_cast_vm" (ret valexpr) (of_cast VMcast)
+let () = define "constr_cast_vm_blocking" (ret valexpr) (of_cast VMblockingcast)
 let () = define "constr_cast_native" (ret valexpr) (of_cast NATIVEcast)
 
 let () =

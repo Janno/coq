@@ -638,6 +638,7 @@ let pr_dangling_with_for sep pr lev_after inherited a =
 let pr_cast = let open Constr in function
     | Some DEFAULTcast -> str ":"
     | Some VMcast-> str "<:"
+    | Some VMblockingcast -> str "<::"
     | Some NATIVEcast -> str "<<:"
     | None -> str ":>"
 

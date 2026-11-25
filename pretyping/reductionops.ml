@@ -1512,6 +1512,19 @@ let vm_infer_conv ?(pb=Conversion.CUMUL) env sigma t1 t2 =
 let native_conv_generic pb sigma t =
   Nativeconv.native_conv_gen pb (evars_of_evar_map sigma) t
 
+let vm_blocking_infer_conv env sigma lhs rhs =
+  let residual_conv () =
+    let ( let* ) = Option.bind in
+    let* l = Vnorm.try_blocking_type env sigma lhs in
+    let* r = Vnorm.try_blocking_type env sigma rhs in
+    let* sigma = infer_conv ~pb:Conversion.CONV env sigma lhs l in
+    let* sigma = infer_conv ~pb:Conversion.CONV env sigma rhs r in
+    infer_conv env sigma l r
+  in
+  match residual_conv () with
+  | Some _ as ans -> ans
+  | None -> infer_conv env sigma lhs rhs
+
 let native_infer_conv ?(pb=Conversion.CUMUL) env sigma t1 t2 =
   infer_conv_gen { genconv = fun pb ~l2r sigma ts -> native_conv_generic pb sigma }
     ~catch_incon:true ~pb env sigma t1 t2

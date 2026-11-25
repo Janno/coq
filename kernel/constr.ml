@@ -34,7 +34,7 @@ type existential_key = Evar.t
 type metavariable = int
 
 (* This defines the strategy to use for verifiying a Cast *)
-type cast_kind = VMcast | NATIVEcast | DEFAULTcast
+type cast_kind = VMcast | NATIVEcast | DEFAULTcast | VMblockingcast
 
 (* This defines Cases annotations *)
 type case_style = LetStyle | IfStyle | LetPatternStyle | MatchStyle
@@ -363,7 +363,7 @@ let of_kind = function
     | _ -> T k
   end
 | Cast (c, knd, t) as k -> begin match kind c with
-    | Cast (c, knd', _) when (knd == VMcast || knd == NATIVEcast) && knd == knd' ->
+    | Cast (c, knd', _) when knd != DEFAULTcast && knd == knd' ->
       T (Cast (c, knd, t))
     | _ -> T k
   end
@@ -1325,6 +1325,7 @@ let hash_cast_kind = function
 | VMcast -> 0
 | NATIVEcast -> 1
 | DEFAULTcast -> 2
+| VMblockingcast -> 3
 
 module CaseinfoHash =
 struct

@@ -363,6 +363,7 @@ let cnt = ref 0
 let cast_kind_display k =
   match k with
   | VMcast -> "VMcast"
+  | VMblockingcast -> "VMblockingcast"
   | DEFAULTcast -> "DEFAULTcast"
   | NATIVEcast -> "NATIVEcast"
 
