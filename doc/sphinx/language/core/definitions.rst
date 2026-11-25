@@ -54,10 +54,10 @@ the type of :n:`@term99` to be :n:`@type`.
 to type check that :n:`@term99` has type :n:`@type` (see :tacn:`vm_compute`).
 
 :n:`@term99 <:: @type` requests VM evaluation and readback without forcing
-blocked bodies, followed by kernel conversion. The kernel also checks that
-readback preserves the input types and falls back to ordinary conversion if
-it cannot use the readback results. The ``vm_compute_blocking`` tactic uses
-this cast when reducing the conclusion.
+blocked bodies, followed by kernel conversion on the readback results.
+The kernel trusts VM readback and falls back to ordinary conversion on the
+original types if it cannot use the results. The ``vm_compute_blocking``
+tactic uses this cast when reducing the conclusion.
 
 :n:`@term99 <<: @type` specifies that compilation to OCaml will be used
 to type check that :n:`@term99` has type :n:`@type` (see :tacn:`native_compute`).

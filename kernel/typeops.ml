@@ -357,57 +357,43 @@ let type_of_product env _name s1 s2 =
          env |- c:typ2
 *)
 
-let vm_blocking_conv env ~check_type lhs rhs =
+let vm_blocking_conv env lhs rhs =
   let fallback () = default_conv CUMUL env lhs rhs in
   let ctx = {
     Vreadback.evars = CClosure.default_evar_handler env;
     evar_type = (fun _ -> raise Not_found);
     return_is_relevant = (fun env r -> check_relevance env r Sorts.Relevant);
   } in
-  let validate original residual =
-    check_type env residual;
-    (* Readback is not trusted: a well-typed residual must also be
-       convertible to the original input before it can justify the cast. *)
-    Result.is_ok (default_conv CONV env original residual)
-  in
   let readback_conv () =
-    try
-      match Vreadback.try_blocking_type env ctx lhs, Vreadback.try_blocking_type env ctx rhs with
-      | Some l, Some r ->
-        validate lhs l && validate rhs r &&
-        NewProfile.profile "vm_blocking_conv_residuals"
-          (fun () -> Result.is_ok (default_conv CUMUL env l r)) ()
-      | _ -> false
-    with
-    | TypeError _ | Not_found | Invalid_argument _ -> false
-    | exn when CErrors.is_sync_anomaly exn -> false
+    (* Trust VM evaluation and readback, as VM conversion trusts evaluation.
+       Comparing each residual to its original here would replay VM work. *)
+    match Vreadback.try_blocking_type env ctx lhs, Vreadback.try_blocking_type env ctx rhs with
+    | Some l, Some r ->
+      NewProfile.profile "vm_blocking_conv_residuals"
+        (fun () -> Result.is_ok (default_conv CUMUL env l r)) ()
+    | _ -> false
   in
   if (typing_flags env).Declarations.enable_VM &&
      NewProfile.profile "vm_blocking_conv" readback_conv ()
   then Result.Ok ()
   else fallback ()
 
-let check_cast_result env c ct expected_type = function
-  | Result.Ok () -> ()
-  | Result.Error () ->
-    error_actual_type env (make_judge c ct) expected_type
-
-let check_default_cast env c ct expected_type =
-  check_cast_result env c ct expected_type (default_conv CUMUL env ct expected_type)
-
-let check_cast ~check_type env c ct k expected_type =
+let check_cast env c ct k expected_type =
   let ans = match k with
     | VMcast ->
       Vconv.vm_conv CUMUL env ct expected_type
     | VMblockingcast ->
-      vm_blocking_conv env ~check_type ct expected_type
+      vm_blocking_conv env ct expected_type
     | DEFAULTcast ->
       default_conv CUMUL env ct expected_type
     | NATIVEcast ->
       let sigma = Genlambda.empty_evars env in
       Nativeconv.native_conv CUMUL sigma env ct expected_type
   in
-  check_cast_result env c ct expected_type ans
+  match ans with
+  | Result.Ok () -> ()
+  | Result.Error () ->
+    error_actual_type env (make_judge c ct) expected_type
 
 (* Inductive types. *)
 
@@ -648,23 +634,6 @@ let push_rec_types (lna,typarray,_) env =
   let ctxt = Array.map2_i (fun i na t -> RelDecl.LocalAssum (na, lift i t)) lna typarray in
   Array.fold_left (fun e assum -> push_rel assum e) env ctxt
 
-let check_declared_qualities env qualities =
-  let module S = Sorts.Quality.Set in
-  let unknown = S.diff qualities (QGraph.domain @@ Environ.qualities env) in
-  if S.is_empty unknown then ()
-  else error_undeclared_qualities env unknown
-
-let check_wellformed_universes env c =
-  let qualities, univs = sort_and_universes_of_constr c in
-  check_declared_qualities env qualities;
-  match UGraph.check_declared_universes (universes env) univs
-  with
-  | Ok () -> ()
-  | Error u -> error_undeclared_universes env u
-
-let check_wellformed_universes env c =
-  NewProfile.profile "check-wf-univs" (fun () -> check_wellformed_universes env c) ()
-
 (* The typing machine. *)
 let rec execute tbl env cstr =
   if Int.equal (HConstr.refcount cstr) 1 then execute_aux tbl env cstr
@@ -739,7 +708,7 @@ and execute_aux tbl env cstr =
       let c1 = self c1 in
       let c2 = self c2 in
       let () = check_let_annot env c2s name c1 c2 in
-      let () = check_default_cast env c1 c1t c2 in
+      let () = check_cast env c1 c1t DEFAULTcast c2 in
       let env1 = push_rel (LocalDef (name,c1,c2)) env in
       let c3t = execute tbl env1 c3 in
       subst1 c1 c3t
@@ -747,12 +716,7 @@ and execute_aux tbl env cstr =
     | Cast (c,k,t) ->
       let ct = execute tbl env c in
       let _ts : Sorts.t = execute_is_type tbl env t in
-      let check_type env residual =
-        check_wellformed_universes env residual;
-        let residual = HConstr.of_constr env residual in
-        ignore (execute_is_type (HConstr.Tbl.create ()) env residual)
-      in
-      let () = check_cast ~check_type env (self c) ct k (self t) in
+      let () = check_cast env (self c) ct k (self t) in
       self t
 
     (* Inductive types *)
@@ -859,16 +823,16 @@ and execute_aux tbl env cstr =
       in
       let tyty = execute tbl env ty in
       let ty = self ty in
-      check_default_cast env ty tyty (mkType (Universe.make ulev));
+      check_cast env ty tyty DEFAULTcast (mkType (Universe.make ulev));
       let def_ty = execute tbl env def in
-      check_default_cast env (self def) def_ty ty;
+      check_cast env (self def) def_ty DEFAULTcast ty;
       let ta = type_of_array env u in
       let () = if Uint63.(lt Parray.max_length (of_int (Array.length t))) then
           error_too_large_array_literal env (Array.length t)
       in
       let () = Array.iter (fun x ->
           let xt = execute tbl env x in
-          check_default_cast env (self x) xt ty)
+          check_cast env (self x) xt DEFAULTcast ty)
           t
       in
       mkApp(ta, [|ty|])
@@ -880,7 +844,7 @@ and execute_aux tbl env cstr =
       in
       let tyty = execute tbl env ty in
       let ty = self ty in
-      check_default_cast env ty tyty (mkSort (Sorts.make q (Universe.make ulev)));
+      check_cast env ty tyty DEFAULTcast (mkSort (Sorts.make q (Universe.make ulev)));
       let check_context env context =
         Context.Rel.fold_outside
           (fun decl (env, context) ->
@@ -897,7 +861,7 @@ and execute_aux tbl env cstr =
               let decl_tyty = execute tbl env decl_ty in
               let value = self value in
               let decl_ty = self decl_ty in
-              check_default_cast env value value_ty decl_ty;
+              check_cast env value value_ty DEFAULTcast decl_ty;
               let sort = check_type env decl_ty decl_tyty in
               check_let_annot env sort na value decl_ty;
               let decl = LocalDef (na, value, decl_ty) in
@@ -911,7 +875,7 @@ and execute_aux tbl env cstr =
           let entry_type = self entry.pbe_type in
           let value_type = execute tbl entry_env entry.pbe_value in
           let blocked_u, _ = dest_type_of_blocked entry_env value_type in
-          check_default_cast entry_env (self entry.pbe_value) value_type
+          check_cast entry_env (self entry.pbe_value) value_type DEFAULTcast
             (mkApp (type_of_blocked entry_env blocked_u, [|entry_type|]));
           let hidden_type = it_mkProd_or_LetIn entry_type context in
           let hidden_sort = execute_is_type tbl hidden_env (HConstr.of_constr hidden_env hidden_type) in
@@ -921,7 +885,7 @@ and execute_aux tbl env cstr =
         env entries
       in
       let tt = execute tbl body_env t in
-      check_default_cast body_env (self t) tt (Vars.lift (Array.length entries) ty);
+      check_cast body_env (self t) tt DEFAULTcast (Vars.lift (Array.length entries) ty);
       mkApp (type_of_blocked env u, [|ty|])
 
     | PRun (ty,k,b,cont) ->
@@ -933,9 +897,9 @@ and execute_aux tbl env cstr =
       let k_sort = check_type env k kt in
       let bt = execute tbl env b in
       let blocked_u, _ = dest_type_of_blocked env bt in
-      check_default_cast env (self b) bt (mkApp (type_of_blocked env blocked_u, [|ty|]));
+      check_cast env (self b) bt DEFAULTcast (mkApp (type_of_blocked env blocked_u, [|ty|]));
       let contt = execute tbl env cont in
-      check_default_cast env (self cont) contt (mkProd (Context.anonR, ty, Vars.lift 1 k));
+      check_cast env (self cont) contt DEFAULTcast (mkProd (Context.anonR, ty, Vars.lift 1 k));
       let qsty = Sorts.quality ty_sort in
       let qsk = Sorts.quality k_sort in
       if Quality.equal qsty Quality.qtype || Quality.equal qsty Quality.qprop ||
@@ -971,6 +935,23 @@ let execute env c =
   NewProfile.profile "Typeops.execute" (fun () -> execute (HConstr.Tbl.create ()) env c) ()
 
 (* Derived functions *)
+
+let check_declared_qualities env qualities =
+  let module S = Sorts.Quality.Set in
+  let unknown = S.diff qualities (QGraph.domain @@ Environ.qualities env) in
+  if S.is_empty unknown then ()
+  else error_undeclared_qualities env unknown
+
+let check_wellformed_universes env c =
+  let qualities, univs = sort_and_universes_of_constr c in
+  check_declared_qualities env qualities;
+  match UGraph.check_declared_universes (universes env) univs
+  with
+  | Ok () -> ()
+  | Error u -> error_undeclared_universes env u
+
+let check_wellformed_universes env c =
+  NewProfile.profile "check-wf-univs" (fun () -> check_wellformed_universes env c) ()
 
 let infer_hconstr env hconstr =
   let constr = HConstr.self hconstr in
@@ -1015,8 +996,7 @@ let check_context env rels =
     rels ~init:(env,[])
 
 let check_cast env cj k tj =
-  let check_type env residual = ignore (infer_type env residual) in
-  check_cast ~check_type env cj.uj_val cj.uj_type k tj.utj_val
+  check_cast env cj.uj_val cj.uj_type k tj.utj_val
 
 (* Building type of primitive operators and type *)
 

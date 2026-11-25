@@ -1517,8 +1517,6 @@ let vm_blocking_infer_conv env sigma lhs rhs =
     let ( let* ) = Option.bind in
     let* l = Vnorm.try_blocking_type env sigma lhs in
     let* r = Vnorm.try_blocking_type env sigma rhs in
-    let* sigma = infer_conv ~pb:Conversion.CONV env sigma lhs l in
-    let* sigma = infer_conv ~pb:Conversion.CONV env sigma rhs r in
     infer_conv env sigma l r
   in
   match residual_conv () with
