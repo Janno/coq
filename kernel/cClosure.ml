@@ -2653,6 +2653,10 @@ let whd_val info tab v =
 (* strong reduction *)
 let norm_val info tab v =
   kl info tab v
+
+let readback_block_entry info tab entry =
+  kl info tab (inject ~mode:entry_force (pblock_entry_value entry))
+
 let norm_term ?(mode=normal_full) info tab e t =
   klt ~mode info tab e t
 

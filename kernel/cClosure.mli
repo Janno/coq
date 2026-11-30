@@ -188,6 +188,10 @@ val term_of_fconstr : info:clos_infos -> tab:clos_tab -> fconstr -> constr
 (** [norm_val] is for strong normalization *)
 val norm_val : clos_infos -> clos_tab -> fconstr -> constr
 
+(** Read back a block entry after its telescope has been instantiated,
+    reducing the operand but not the payload of the resulting block. *)
+val readback_block_entry : clos_infos -> clos_tab -> Constr.block_entry -> constr
+
 (** Same as [norm_val] but for terms *)
 val norm_term : ?mode:mode -> clos_infos -> clos_tab -> usubs -> Constr.constr -> Constr.constr
 

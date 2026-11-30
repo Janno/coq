@@ -102,6 +102,12 @@ let push_rec_types rdef env =
 
 let (!!) e = e.env
 
+(* A slot in the source scope. Hidden slots are not part of the environment
+   passed to the VM; their operands are instantiated at the point of use. *)
+type block_slot = Visible | Entry of int * Constr.block_entry
+
+exception Block_entry_fallback
+
 (* Instantiate inductives and parameters in constructor type *)
 
 let type_constructor mib mip i u params =
@@ -306,12 +312,125 @@ and nf_block env sigma block =
     | PBlock (u, ty, _, _) ->
       mkPBlock (u, ty, [||], nf_val env sigma (block.blocked_force ()) ty)
     | _ -> assert false
-  else
-    (* The kernel's block-aware weak-head readback processes captured entries
-       while leaving ordinary body syntax intact, including under binders. *)
+  else try splice_block env sigma source with Block_entry_fallback ->
+    (* The elaborator generates saturated entry applications, but a kernel
+       term can also use an entry at function type. Keep the general closure
+       readback path for that case. *)
     let infos = CClosure.create_clos_infos ~evars:sigma.evars RedFlags.all !!env in
     let tab = CClosure.create_tab () in
     CClosure.whd_val infos tab (CClosure.inject source)
+
+and splice_block env sigma source =
+  (* This walk is syntactic except at hidden entry applications. [splice]
+     is false when preparing a VM operand: leave any blocks in the operand
+     suspended, including blocks in branches the VM might never visit. *)
+  let rec walk splice env scope c =
+    let go = walk splice env scope in
+    let under decl body = walk splice (push_rel decl env) (Visible :: scope) body in
+    match kind c with
+    | Rel i -> rel splice env scope i [||]
+    | App (hd, args) ->
+      begin match kind hd with
+      | Rel i -> rel splice env scope i args
+      | _ -> mkApp (go hd, Array.Smart.map go args)
+      end
+    | Lambda (na, ty, b) ->
+      let ty = go ty in
+      mkLambda (na, ty, under (LocalAssum (na, ty)) b)
+    | Prod (na, ty, b) ->
+      let ty = go ty in
+      mkProd (na, ty, under (LocalAssum (na, ty)) b)
+    | LetIn (na, v, ty, b) ->
+      let v = go v and ty = go ty in
+      mkLetIn (na, v, ty, under (LocalDef (na, v, ty)) b)
+    | Fix (idx, (nas, tys, bodies)) ->
+      let tys = Array.Smart.map go tys in
+      let env = push_rec_types (nas, tys, bodies) env in
+      let scope = Array.fold_left (fun scope _ -> Visible :: scope) scope nas in
+      mkFix (idx, (nas, tys, Array.Smart.map (walk splice env scope) bodies))
+    | CoFix (idx, (nas, tys, bodies)) ->
+      let tys = Array.Smart.map go tys in
+      let env = push_rec_types (nas, tys, bodies) env in
+      let scope = Array.fold_left (fun scope _ -> Visible :: scope) scope nas in
+      mkCoFix (idx, (nas, tys, Array.Smart.map (walk splice env scope) bodies))
+    | Case (ci, u, params, ((nas, p), r), iv, scrut, branches) ->
+      let mib, mip = lookup_mind_specif !!env ci.ci_ind in
+      let pctx = expand_arity (mib, mip) (ci.ci_ind, u) params nas in
+      let bctx = expand_branch_contexts (mib, mip) u params branches in
+      let scoped ctx b =
+        let env, scope, _ = context splice env scope ctx in
+        walk splice env scope b
+      in
+      let p = nas, scoped pctx p in
+      let branches = Array.map2 (fun ctx (nas, b) -> nas, scoped ctx b) bctx branches in
+      mkCase (ci, u, Array.Smart.map go params, (p, r), map_invert go iv, go scrut, branches)
+    | PBlock (u, ty, entries, body) ->
+      let ty = go ty in
+      if splice then
+        let _, scope = Array.fold_left (fun (depth, scope) entry ->
+          depth + 1, Entry (depth, entry) :: scope) (List.length scope, scope) entries in
+        mkPBlock (u, ty, [||], walk true env scope body)
+      else
+        let state = ref (env, scope) in
+        let entries = Array.map (fun entry ->
+          let env, scope = !state in
+          let entry_env, entry_scope, pbe_context = context false env scope entry.pbe_context in
+          let pbe_type = walk false entry_env entry_scope entry.pbe_type in
+          let pbe_value = walk false entry_env entry_scope entry.pbe_value in
+          let na = Context.make_annot Anonymous entry.pbe_relevance in
+          let ty = it_mkProd_or_LetIn pbe_type pbe_context in
+          state := (push_rel (LocalAssum (na, ty)) env, Visible :: scope);
+          { entry with pbe_context; pbe_type; pbe_value }) entries in
+        let env, scope = !state in
+        mkPBlock (u, ty, entries, walk false env scope body)
+    | _ -> Constr.map go c
+  and context splice env scope ctx =
+    List.fold_right (fun decl (env, scope, ctx) ->
+      let decl = RelDecl.map_constr (walk splice env scope) decl in
+      push_rel decl env, Visible :: scope, decl :: ctx) ctx (env, scope, [])
+  and rel splice env scope i args =
+    let rec find i j = function
+      | [] -> mkApp (mkRel (j + i - 1), Array.Smart.map (walk splice env scope) args)
+      | Visible :: tail ->
+        if Int.equal i 1 then mkApp (mkRel j, Array.Smart.map (walk splice env scope) args)
+        else find (i - 1) (j + 1) tail
+      | Entry (depth, entry) :: tail ->
+        if Int.equal i 1 then force splice env scope (List.length scope - depth) entry args
+        else find (i - 1) j tail
+    in
+    find i 1 scope
+  and force splice env scope shift entry args =
+    let argc = Context.Rel.nhyps entry.pbe_context in
+    if Array.length args < argc then raise Block_entry_fallback;
+    let ctx = lift_rel_context shift entry.pbe_context in
+    let subst = subst_of_rel_context_instance ctx (Array.sub args 0 argc) in
+    let instantiate c = substl subst (liftn shift (List.length ctx + 1) c) in
+    let operand = walk false env scope (instantiate entry.pbe_value) in
+    let fallback () =
+      let ty = walk false env scope (instantiate entry.pbe_type) in
+      let infos = CClosure.create_clos_infos ~evars:sigma.evars RedFlags.all !!env in
+      CClosure.readback_block_entry infos (CClosure.create_tab ())
+        { entry with pbe_context = []; pbe_type = ty; pbe_value = operand }
+    in
+    let payload =
+      try
+        let value = Vmsymtable.val_of_constr ~share:true !!env { Genlambda.evars_val = sigma.evars } operand in
+        match whd_val value with
+        | Vaccu (Ablock block, []) ->
+          let source = splice_block env sigma (nf_block_source env sigma block) in
+          begin match kind source with
+          | PBlock (_, _, _, payload) -> Some payload
+          | _ -> assert false
+          end
+        | _ -> None
+      with
+      | Block_entry_fallback | Vmerrors.CompileError _ | Not_found | Invalid_argument _ | DestKO -> None
+    in
+    let payload = match payload with Some payload -> payload | None -> fallback () in
+    let rest = Array.init (Array.length args - argc) (fun i -> walk splice env scope args.(argc + i)) in
+    mkApp (payload, rest)
+  in
+  walk true env [] source
 
 and nf_univ_args ~nb_univs mk env sigma stk =
   let u =

@@ -78,6 +78,25 @@ Proof. syn_refl. Qed.
 Goal BVM (__block nat (1 + __unblock (__block nat (2 + 2)))) =
   __block nat (1 + (2 + 2)).
 Proof. syn_refl. Qed.
+(* VM entry evaluation must preserve the scopes and the payload syntax. *)
+Goal BVM (__block _ (fun n : nat =>
+  let m := n + 1 in __unblock
+    (let p := eq_refl m in __block _ p))) =
+  __block _ (fun n : nat => let m := n + 1 in eq_refl (n + 1)).
+Proof. syn_refl. Qed.
+Goal BVM (__block nat (__unblock (__unblock
+  (let n := 1 + 1 in __block _ (__block nat (n + n)))))) =
+  __block nat (2 + 2).
+Proof. syn_refl. Qed.
+Goal BVM (__block _ (fun n : nat =>
+  match n with O => O | S m => __unblock (let x := S m in __block nat (x + 1)) end)) =
+  __block _ (fun n : nat => match n with O => O | S m => S m + 1 end).
+Proof. syn_refl. Qed.
+Goal BVM (__block nat (let _ := __unblock stuck in
+  __unblock (let n := 1 + 1 in __block nat (n + n)))) =
+  __block nat (let _ := __unblock stuck in 2 + 2).
+Proof. reflexivity. Qed.
+
 Goal BVM (__run _ _ vm_saved_nested (fun x => x)) = __block nat (1 + 1).
 Proof. syn_refl. Qed.
 Goal BVM (__block nat (__run nat nat vm_saved_block (fun x => x))) =

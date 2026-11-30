@@ -33,7 +33,8 @@ Fixpoint ack (n m : nat) : nat :=
 
 Timeout 5 Definition selective :=
   (eq_refl (__block nat (ack 5 3)) <::
-   (let n := slow 20 + 4 in __block nat (ack n 3)) = __block nat (ack 5 3)).
+   (__block nat (ack (__unblock (let n := slow 20 + 4 in __block nat n)) 3)) =
+   __block nat (ack 5 3)).
 EOF
 
 rocq c -q BlockingCast.v
